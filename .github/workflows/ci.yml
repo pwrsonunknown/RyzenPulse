@@ -1,0 +1,77 @@
+name: Windows CI & Release
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-test-release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore solution
+        run: dotnet restore RyzenPulse.sln
+
+      - name: Run RyzenPulse test suite (68 tests)
+        run: dotnet test RyzenPulse.Tests/RyzenPulse.Tests.csproj -c Release --no-restore
+
+      - name: Publish self-contained Windows x64 app
+        if: github.event_name != 'pull_request'
+        run: dotnet publish RyzenPulse/RyzenPulse.csproj -c Release -r win-x64 --self-contained true -o dist/RyzenPulse
+
+      - name: Verify & compress portable Windows release
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        run: |
+          $distDir = "dist/RyzenPulse"
+          foreach ($req in @("RyzenPulse.exe", "RyzenPulse.dll", "WebUI/index.html", "Microsoft.Web.WebView2.WinForms.dll")) {
+            if (-not (Test-Path (Join-Path $distDir $req))) {
+              throw "Required build file missing: $req"
+            }
+          }
+          Compress-Archive -Path $distDir -DestinationPath "dist/RyzenPulse-v1.1.0-win-x64.zip" -Force
+          Get-Item "dist/RyzenPulse-v1.1.0-win-x64.zip" | Select-Object Name, Length
+
+      - name: Upload Windows Workflow Artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: RyzenPulse-Windows-x64
+          path: dist/RyzenPulse-v1.1.0-win-x64.zip
+
+      - name: Publish GitHub Release
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v1.1.0"
+          $zip = "dist/RyzenPulse-v1.1.0-win-x64.zip"
+          $notes = @(
+            'Portable Windows 10/11 x64 release of **RyzenPulse v1.1.0** — safe user-space AMD Ryzen thermal & power controller (`Dry-Run` enabled by default).'
+            ''
+            '### Quick Start'
+            '1. Download `RyzenPulse-v1.1.0-win-x64.zip` below and extract it.'
+            '2. Run `RyzenPulse.exe` (requests elevation for `powercfg` / signed `PawnIO` access).'
+            '3. *(Optional for live SMU writes)* Install official signed [PawnIO](https://pawnio.eu/) (`C:\Program Files\PawnIO\RyzenSMU.bin`).'
+          ) -join "`n"
+          $existing = (gh release list --limit 50 --json tagName | ConvertFrom-Json) | Where-Object { $_.tagName -eq $tag }
+          if ($existing) {
+            gh release upload $tag $zip --clobber
+          } else {
+            gh release create $tag $zip --target $env:GITHUB_SHA --title "RyzenPulse v1.1.0 (Windows x64)" --notes $notes
+          }

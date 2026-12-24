@@ -1,0 +1,25 @@
+# .NET / Visual Studio Build Outputs
+bin/
+obj/
+Release/
+Debug/
+dist/
+TestResults/
+*.user
+*.suo
+*.cache
+.vs/
+
+# Runtime User Profile, Config & WebView2 Cache
+Data/
+EBWebView/
+config.json
+*.bak
+*.log
+*.zip
+
+# Environment / OS
+.env
+.env.*
+.DS_Store
+Thumbs.db
